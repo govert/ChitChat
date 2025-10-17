@@ -20,7 +20,7 @@ A high-performance, local-first speech-to-speech AI system optimized for Windows
 
 ```powershell
 # Clone the repository
-git clone https://github.com/your-username/ChitChat.git
+git clone https://github.com/govert/ChitChat.git
 cd ChitChat
 
 # Setup virtual environment
