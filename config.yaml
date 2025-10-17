@@ -21,11 +21,13 @@ vad:
 
 stt:
   url: "http://127.0.0.1:8081"       # faster-whisper server
-  model: "medium"
-  device: "cuda"
-  compute_type: "float16"
-  beam_size: 1
+  model: "tiny"                      # tiny, small, medium, large-v3 (tiny=fast+low memory, medium=better accuracy)
+  device: "cuda"                     # cuda or cpu
+  compute_type: "float16"            # float16, float32, int8
+  beam_size: 1                       # 1=fast, 5=better quality
   segment_ms: 1500
+  # Model memory usage (approximate):
+  # tiny: ~40MB, small: ~250MB, medium: ~800MB, large-v3: ~1.5GB
 
 llm_local:
   type: "ollama"

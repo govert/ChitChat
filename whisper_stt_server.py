@@ -57,19 +57,13 @@ async def lifespan(app: FastAPI):
         print(f"* Loading {model_config['model_size']} model on {model_config['device']}...")
         start_time = time.time()
 
-        # Build parameters for WhisperModel
+        # Build parameters for WhisperModel (only include valid parameters)
         model_params = {
             "device": model_config["device"],
             "compute_type": model_config["compute_type"]
         }
 
-        # Only add cpu_threads if > 0
-        if model_config["cpu_threads"] > 0:
-            model_params["cpu_threads"] = model_config["cpu_threads"]
-
-        # Only add num_workers if > 1
-        if model_config["num_workers"] > 1:
-            model_params["num_workers"] = model_config["num_workers"]
+        # Note: cpu_threads and num_workers are not valid WhisperModel parameters
 
         whisper_model = WhisperModel(
             model_config["model_size"],

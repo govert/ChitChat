@@ -1,6 +1,6 @@
 # scripts/start-stt.ps1 - Start faster-whisper STT server
 param(
-  [string]$Model = "medium",
+  [string]$Model = "tiny",           # Default to tiny for optimal memory usage
   [string]$Port = "8081",
   [string]$Device = "cuda",
   [string]$ComputeType = "float16"
