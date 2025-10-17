@@ -94,34 +94,65 @@ async def test_vad_processing(config: dict, duration: float = 10.0):
 
 async def test_stt_transcription(config: dict, audio_file: str = None):
     """Test STT transcription with an audio file."""
+    print("* Starting STT Transcription Test")
+    print("=" * 50)
+
     stt_config = config['stt']
-    stt_client = STTClient(stt_config['url'])
-    stt_logger = STTLogger()
+    stt_client = STTClient(
+        base_url=stt_config['url'],
+        enable_console=True,
+        enable_logging=True
+    )
 
     # Check STT server health first
-    print("Checking STT server health...")
     if not await stt_client.health_check():
-        print(f"Warning: STT server at {stt_config['url']} is not responding")
-        print("This test will demonstrate the workflow but transcription will fail")
+        print("\n* STT server is not available - transcription will fail")
+        print("* To start the mock STT server, run:")
+        print("   python mock_stt_server.py")
+        print()
 
     if audio_file and Path(audio_file).exists():
-        print(f"Transcribing audio file: {audio_file}")
+        print(f"\n* Processing audio file: {Path(audio_file).name}")
+        print("-" * 30)
 
-        start_time = time.time()
         transcription = await stt_client.transcribe_file(audio_file)
-        elapsed = time.time() - start_time
 
-        print(f"Transcription result: '{transcription}'")
-        print(f"Transcription took: {elapsed:.2f} seconds")
-
-        # Log the result
-        log_file = stt_logger.log_result(audio_file, transcription)
-        print(f"Result logged to: {log_file}")
+        print("\n* Session Summary:")
+        stt_client.print_session_stats()
 
         return transcription
     else:
-        print("No audio file provided or file doesn't exist")
+        print("* No audio file provided or file doesn't exist")
         return None
+
+
+async def test_audio_capture_and_stt(config: dict, duration: float = 5.0):
+    """Test complete audio capture → STT workflow."""
+    print("* Starting Audio Capture -> STT Test")
+    print("=" * 50)
+
+    # First, capture audio
+    print(f"* Recording audio for {duration} seconds...")
+    audio_file = await test_audio_capture_only(config, duration)
+
+    if audio_file:
+        print(f"\n* Audio captured: {Path(audio_file).name}")
+        print("\n* Starting STT transcription...")
+
+        # Then transcribe it
+        transcription = await test_stt_transcription(config, audio_file)
+
+        if transcription:
+            print(f"\n* Complete workflow successful!")
+            print(f"* Audio: {audio_file}")
+            print(f"* Text: \"{transcription}\"")
+        else:
+            print(f"\n* STT transcription failed")
+
+        return audio_file, transcription
+    else:
+        print("* Audio capture failed")
+        return None, None
 
 
 async def test_full_pipeline(config: dict, duration: float = 10.0):
@@ -238,7 +269,7 @@ def print_current_config(config: dict):
 async def main():
     parser = argparse.ArgumentParser(description="Test audio capture and STT workflow")
     parser.add_argument('--config', default='config.yaml', help='Config file path')
-    parser.add_argument('--test', choices=['capture', 'vad', 'stt', 'full'],
+    parser.add_argument('--test', choices=['capture', 'vad', 'stt', 'audio-stt', 'full'],
                        default='full', help='Test mode')
     parser.add_argument('--duration', type=float, default=10.0,
                        help='Test duration in seconds')
@@ -281,6 +312,10 @@ async def main():
                 audio_file = await test_audio_capture_only(config, args.duration)
                 await test_stt_transcription(config, audio_file)
             print("STT test complete.")
+
+        elif args.test == 'audio-stt':
+            await test_audio_capture_and_stt(config, args.duration)
+            print("Audio -> STT workflow test complete.")
 
         elif args.test == 'full':
             await test_full_pipeline(config, args.duration)

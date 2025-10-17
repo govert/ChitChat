@@ -7,4 +7,10 @@ websockets>=12.0
 sounddevice>=0.4.6
 numpy>=1.24.0
 scipy>=1.11.0
+# STT server components
+fastapi>=0.104.0
+uvicorn>=0.24.0
+python-multipart>=0.0.6
+faster-whisper>=1.0.0
+torch>=2.0.0
 # wave is built-in to Python, no need to install

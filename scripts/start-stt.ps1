@@ -1,8 +1,18 @@
-# scripts/start-stt.ps1
+# scripts/start-stt.ps1 - Start faster-whisper STT server
 param(
   [string]$Model = "medium",
-  [string]$Port = "8081"
+  [string]$Port = "8081",
+  [string]$Device = "cuda",
+  [string]$ComputeType = "float16"
 )
-# Example: run your own minimal STT HTTP server wrapping faster-whisper.
-# Agent: implement a proper server; this is a placeholder call.
-Write-Host "Start your faster-whisper server on port $Port with model $Model"
+
+Write-Host "Starting faster-whisper STT server..." -ForegroundColor Green
+Write-Host "Model: $Model" -ForegroundColor Cyan
+Write-Host "Device: $Device" -ForegroundColor Cyan
+Write-Host "Port: $Port" -ForegroundColor Cyan
+Write-Host "Compute Type: $ComputeType" -ForegroundColor Cyan
+Write-Host ""
+
+# Activate virtual environment and start server
+& ".\.venv\Scripts\Activate.ps1"
+python whisper_stt_server.py --model $Model --port $Port --device $Device --compute-type $ComputeType

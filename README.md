@@ -34,7 +34,7 @@ pip install -r requirements.txt
 python test_audio_stt.py --show-config
 ```
 
-### First Test - Audio Capture
+### Audio Capture & STT Testing
 
 ```powershell
 # Test microphone capture (5 seconds)
@@ -42,6 +42,13 @@ python test_audio_stt.py --test capture --duration 5
 
 # Test voice activity detection
 python test_audio_stt.py --test vad --duration 10
+
+# Test complete Audio → STT workflow (with mock server)
+python mock_stt_server.py  # In separate terminal
+python test_audio_stt.py --test audio-stt --duration 5
+
+# Test STT with existing audio file
+python test_audio_stt.py --test stt --audio-file recordings/your_file.wav
 
 # List available audio devices
 python list_audio_devices.py
