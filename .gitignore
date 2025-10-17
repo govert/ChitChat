@@ -1,0 +1,86 @@
+# ChitChat - Local Speech-to-Speech Pipeline
+# .gitignore
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environment
+.venv/
+venv/
+ENV/
+env/
+
+# Audio Files & Logs
+recordings/
+stt_logs/
+*.wav
+*.mp3
+*.flac
+*.ogg
+
+# Configuration & Secrets
+.env
+*.env
+config.local.yaml
+secrets.yaml
+
+# IDE & Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Windows
+Desktop.ini
+$RECYCLE.BIN/
+
+# Temporary Files
+*.tmp
+*.temp
+*.log
+*.pid
+
+# Model Files (if downloaded locally)
+models/
+*.model
+*.bin
+*.onnx
+
+# Service Data
+ollama_data/
+whisper_cache/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Documentation builds
+docs/_build/
+site/

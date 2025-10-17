@@ -1,0 +1,51 @@
+# Ports and endpoints
+audio_capture:
+  device_sample_rate: 48000          # Native device sample rate (LifeCam Cinema)
+  target_sample_rate: 16000          # Target sample rate for STT processing
+  chunk_ms: 30                       # milliseconds per audio chunk
+  channels: 1                        # mono
+  format: "PCM16"                    # audio format
+  device_index: 15                   # LifeCam Cinema (WASAPI - best quality)
+  buffer_frames: 1024                # frames to buffer
+  record_timeout_s: 30               # max recording time
+  output_dir: "recordings"           # directory for saved audio files
+
+vad:
+  type: "energy"                     # 'energy' or 'silero'
+  energy_threshold: 0.01             # energy level threshold (0.0-1.0)
+  min_silence_ms: 300                # minimum silence to detect end of speech
+  min_speech_ms: 100                 # minimum speech duration to consider valid
+  max_speech_ms: 5000                # maximum speech segment length
+  pre_speech_ms: 250                 # ms to include before speech starts
+  post_speech_ms: 250                # ms to include after speech ends
+
+stt:
+  url: "http://127.0.0.1:8081"       # faster-whisper server
+  model: "medium"
+  device: "cuda"
+  compute_type: "float16"
+  beam_size: 1
+  segment_ms: 1500
+
+llm_local:
+  type: "ollama"
+  url: "http://127.0.0.1:11434/api/generate"
+  model: "qwen2.5:7b-instruct"
+  max_output_tokens: 150
+
+tts:
+  mode: "piper_http"
+  url: "http://127.0.0.1:8085"
+  voice: "en_US-lessac-medium"
+
+remote:
+  provider: "openai"                  # or 'anthropic', 'azure', etc.
+  model: "gpt-4.1"
+  base_url: "https://api.openai.com/v1"
+  api_key_env: "OPENAI_API_KEY"
+
+orchestrator:
+  vad: "energy"                       # 'silero' or 'energy'
+  barge_in: true
+  sentence_buffer_chars: 220
+  log_latency: true
