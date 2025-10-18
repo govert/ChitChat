@@ -12,7 +12,7 @@ audio_capture:
 
 vad:
   type: "energy"                     # 'energy' or 'silero'
-  energy_threshold: 0.01             # energy level threshold (0.0-1.0)
+  energy_threshold: 0.004            # energy level threshold (0.0-1.0) - lowered for better detection
   min_silence_ms: 300                # minimum silence to detect end of speech
   min_speech_ms: 100                 # minimum speech duration to consider valid
   max_speech_ms: 5000                # maximum speech segment length
