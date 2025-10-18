@@ -1,0 +1,140 @@
+# Enhanced ChitChat Configuration
+# Complete configuration with all options for advanced usage
+
+# Audio capture settings
+audio_capture:
+  device_sample_rate: 48000          # Native device sample rate (LifeCam Cinema)
+  target_sample_rate: 16000          # Target sample rate for STT processing
+  chunk_ms: 30                       # milliseconds per audio chunk (20-100ms)
+  channels: 1                        # mono audio
+  format: "PCM16"                    # audio format (PCM16, PCM24, PCM32)
+  device_index: 15                   # LifeCam Cinema (WASAPI - best quality)
+  buffer_frames: 1024                # frames to buffer (512-4096)
+  output_dir: "recordings"           # directory for saved audio files
+  record_timeout_s: 30               # max recording time for single sessions
+  auto_gain_control: false           # automatic gain control
+  noise_suppression: false           # noise suppression filter
+  echo_cancellation: false           # echo cancellation
+  low_latency_mode: true             # optimize for low latency
+  exclusive_mode: false              # exclusive device access
+
+# Voice Activity Detection settings
+vad:
+  type: "energy"                     # 'energy' or 'silero'
+  energy_threshold: 0.01             # energy level threshold (0.0-1.0)
+  min_silence_ms: 300                # minimum silence to detect end of speech
+  min_speech_ms: 100                 # minimum speech duration to consider valid
+  max_speech_ms: 5000                # maximum speech segment length
+  pre_speech_ms: 250                 # ms to include before speech starts
+  post_speech_ms: 250                # ms to include after speech ends
+  adaptive_threshold: false          # adaptive threshold adjustment
+  noise_floor: 0.001                 # background noise floor level
+  sensitivity: 1.0                   # VAD sensitivity multiplier (0.1-2.0)
+  smoothing_window: 3                # frames to smooth VAD decisions
+  hangover_frames: 2                 # frames to continue after speech ends
+
+# Speech-to-Text settings
+stt:
+  url: "http://127.0.0.1:8081"       # faster-whisper server
+  model: "tiny"                      # tiny, small, medium, large-v3
+  device: "cuda"                     # cuda or cpu
+  compute_type: "float16"            # float16, float32, int8
+  recognition_mode: "realtime"       # realtime, fast, balanced, accurate
+  beam_size: 1                       # beam search width (1-10)
+  best_of: 1                         # number of candidates (1-10)
+  temperature: 0.0                   # sampling temperature (0.0-1.0)
+  language: null                     # force language (null=auto-detect)
+  condition_on_previous_text: false  # use previous text context
+  vad_filter: true                   # built-in VAD filtering
+  word_timestamps: false             # generate word-level timestamps
+  segment_ms: 1500                   # target segment length
+  timeout: 30                        # request timeout in seconds
+  retries: 2                         # number of retry attempts
+  streaming: true                    # use streaming mode for real-time
+  chunk_overlap_ms: 100              # overlap between chunks
+
+# Real-time processing settings
+realtime:
+  mode: "continuous"                 # single, continuous, chunks
+  chunk_duration: 10.0               # seconds per chunk (continuous mode)
+  overlap_duration: 2.0              # overlap between chunks
+  max_silence_gap: 3.0               # max silence before forcing boundary
+  context_history: 3                 # number of previous chunks for context
+  latency_target_ms: 500             # target end-to-end latency
+  enable_interruption: true          # allow interrupting processing
+
+# Local LLM settings (Ollama)
+llm_local:
+  type: "ollama"
+  url: "http://127.0.0.1:11434/api/generate"
+  model: "qwen2.5:7b-instruct"
+  max_output_tokens: 150
+  temperature: 0.1
+  top_p: 0.9
+  timeout: 10
+  system_prompt: "You are a helpful assistant that polishes and improves user speech input."
+  context_window: 4096
+  batch_size: 1
+
+# Text-to-Speech settings (Piper)
+tts:
+  mode: "piper_http"
+  url: "http://127.0.0.1:8085"
+  voice: "en_US-lessac-medium"
+  speed: 1.0
+  pitch: 1.0
+  volume: 1.0
+  quality: "medium"                  # low, medium, high
+  streaming: true                    # stream audio as generated
+  sample_rate: 22050
+  format: "wav"
+
+# Remote LLM settings
+remote:
+  provider: "openai"                 # openai, anthropic, azure
+  model: "gpt-4.1"
+  base_url: "https://api.openai.com/v1"
+  api_key_env: "OPENAI_API_KEY"
+  max_tokens: 1000
+  temperature: 0.7
+  timeout: 30
+  stream: true
+  system_prompt: "You are a helpful AI assistant engaged in natural conversation."
+
+# Pipeline orchestration settings
+orchestrator:
+  mode: "full"                       # full, stt_only, testing
+  vad_type: "energy"                 # silero or energy
+  barge_in: true                     # allow interruption
+  sentence_buffer_chars: 220         # buffer size for sentence completion
+  log_latency: true                  # log timing information
+  auto_restart: true                 # restart failed components
+  health_check_interval: 30          # seconds between health checks
+
+# Performance tuning
+performance:
+  cpu_threads: 0                     # 0=auto, >0=specific count
+  gpu_memory_fraction: 0.8           # fraction of GPU memory to use
+  batch_processing: false            # batch multiple requests
+  priority: "normal"                 # process priority (low, normal, high)
+  memory_limit_mb: 8192              # memory limit in MB
+
+# Logging and monitoring
+logging:
+  level: "INFO"                      # DEBUG, INFO, WARN, ERROR
+  console_output: true               # enable console logging
+  file_output: true                  # enable file logging
+  log_dir: "logs"                    # log directory
+  max_file_size_mb: 100              # max log file size
+  backup_count: 5                    # number of backup files
+  log_performance: true              # log performance metrics
+  log_audio: false                   # log audio data (large files)
+
+# Development and testing
+development:
+  mock_services: false               # use mock services for testing
+  debug_mode: false                  # enable debug features
+  profile_performance: false         # enable profiling
+  save_intermediate_files: false     # save temp files for debugging
+  test_mode: false                   # enable test-specific behaviors
+  auto_test_on_start: false          # run tests on startup

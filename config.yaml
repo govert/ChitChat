@@ -18,16 +18,31 @@ vad:
   max_speech_ms: 5000                # maximum speech segment length
   pre_speech_ms: 250                 # ms to include before speech starts
   post_speech_ms: 250                # ms to include after speech ends
+  adaptive_threshold: false          # adaptive threshold adjustment
+  noise_floor: 0.001                 # background noise floor level
+  sensitivity: 1.0                   # VAD sensitivity multiplier (0.1-2.0)
+  smoothing_window: 3                # frames to smooth VAD decisions
+  hangover_frames: 2                 # frames to continue after speech ends
 
 stt:
   url: "http://127.0.0.1:8081"       # faster-whisper server
   model: "tiny"                      # tiny, small, medium, large-v3 (tiny=fast+low memory, medium=better accuracy)
   device: "cuda"                     # cuda or cpu
   compute_type: "float16"            # float16, float32, int8
-  beam_size: 1                       # 1=fast, 5=better quality
-  segment_ms: 1500
+  recognition_mode: "realtime"       # realtime, fast, balanced, accurate
+  beam_size: 1                       # 1=fast, 5=better quality (overridden by mode)
+  best_of: 1                         # number of candidates (overridden by mode)
+  temperature: 0.0                   # sampling temperature (overridden by mode)
+  language: null                     # force language (null=auto-detect)
+  condition_on_previous_text: false  # use previous text context
+  vad_filter: true                   # built-in VAD filtering
+  word_timestamps: false             # generate word-level timestamps
+  segment_ms: 1500                   # target segment length
+  timeout: 30                        # request timeout in seconds
+  retries: 2                         # number of retry attempts
   # Model memory usage (approximate):
   # tiny: ~40MB, small: ~250MB, medium: ~800MB, large-v3: ~1.5GB
+  # Recognition modes: realtime (RTF<0.1x), fast (RTF<0.2x), balanced (RTF<0.4x), accurate (RTF<0.8x)
 
 llm_local:
   type: "ollama"
