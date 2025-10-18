@@ -9,6 +9,7 @@ import time
 import json
 import tempfile
 import os
+import math
 from pathlib import Path
 from typing import Optional, Dict, Any
 from contextlib import asynccontextmanager
@@ -22,6 +23,14 @@ import torch
 # Global model instance
 whisper_model: Optional[WhisperModel] = None
 model_config: Dict[str, Any] = {}
+
+def clean_nan(value):
+    """Convert NaN/inf values to None for JSON serialization."""
+    if value is None:
+        return None
+    if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
+        return None
+    return value
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -160,6 +169,10 @@ async def transcribe_audio(
         file_size_mb = len(content) / (1024 * 1024)
         print(f"* Transcribing {audio.filename} ({file_size_mb:.2f}MB)")
 
+        # Debug: Check if file is too small or empty
+        if len(content) < 1000:
+            print(f"  WARNING: Audio file very small ({len(content)} bytes), may not contain valid audio")
+
         try:
             # Transcribe with faster-whisper
             transcribe_start = time.time()
@@ -180,11 +193,19 @@ async def transcribe_audio(
             full_text = ""
 
             for segment in segments:
+                # Debug: Log raw values before cleaning
+                raw_start = segment.start
+                raw_end = segment.end
+                raw_confidence = getattr(segment, 'avg_logprob', None)
+
+                if math.isnan(raw_start) or math.isnan(raw_end) or (raw_confidence and math.isnan(raw_confidence)):
+                    print(f"  DEBUG: Found NaN values - start:{raw_start}, end:{raw_end}, confidence:{raw_confidence}")
+
                 segment_data = {
-                    "start": segment.start,
-                    "end": segment.end,
+                    "start": clean_nan(segment.start),
+                    "end": clean_nan(segment.end),
                     "text": segment.text,
-                    "confidence": getattr(segment, 'avg_logprob', None)
+                    "confidence": clean_nan(getattr(segment, 'avg_logprob', None))
                 }
                 segments_list.append(segment_data)
                 full_text += segment.text
@@ -196,15 +217,21 @@ async def transcribe_audio(
             audio_duration = info.duration
             rtf = transcribe_time / audio_duration if audio_duration > 0 else 0
 
+            # Debug: Check for NaN in info object
+            if math.isnan(info.language_probability) if info.language_probability else False:
+                print(f"  DEBUG: language_probability is NaN")
+            if math.isnan(audio_duration) if audio_duration else False:
+                print(f"  DEBUG: audio_duration is NaN")
+
             result = {
                 "text": full_text.strip(),
                 "language": info.language,
-                "language_probability": info.language_probability,
-                "duration": audio_duration,
+                "language_probability": clean_nan(info.language_probability),
+                "duration": clean_nan(audio_duration),
                 "segments": segments_list,
-                "processing_time": transcribe_time,
-                "total_time": total_time,
-                "real_time_factor": rtf,
+                "processing_time": clean_nan(transcribe_time),
+                "total_time": clean_nan(total_time),
+                "real_time_factor": clean_nan(rtf),
                 "model_info": {
                     "model_size": model_config["model_size"],
                     "device": model_config["device"],
