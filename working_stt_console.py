@@ -148,7 +148,7 @@ class WorkingSTTConsole:
                     print("[WARNING] Invalid threshold value")
 
     async def test_vad(self, duration: float = 10.0, allow_adjust: bool = True):
-        """Test VAD with speech detection feedback."""
+        """Test VAD with speech detection feedback and real-time energy display."""
         print(f"\nTesting VAD for {duration}s...")
         print(f"Current VAD Threshold: {self.config['vad']['energy_threshold']:.4f}")
         print("Speak to test voice activity detection:")
@@ -171,36 +171,71 @@ class WorkingSTTConsole:
             post_speech_ms=vad_config['post_speech_ms']
         )
 
+        # Use EnergyVAD for energy calculation
+        from orchestrator.vad import EnergyVAD
+        energy_calc = EnergyVAD(threshold=self.config['vad']['energy_threshold'])
+
         print("Listening for speech events... (speak to test VAD)")
-        print("VAD Events:")
+        print("Real-time energy display below:")
+        print()
 
         start_time = time.time()
         speech_count = 0
         speech_start_events = 0
+        current_speech_start = None  # Track the current speech segment start
 
         async def audio_stream():
             async for chunk in audio_source.stream():
+                # Calculate and display energy in real-time
+                energy = energy_calc.calculate_energy(chunk)
+
+                # Visual bar
+                bar_length = min(50, int(energy * 5000))
+                threshold_pos = int(self.config['vad']['energy_threshold'] * 5000)
+
+                bar = ""
+                for i in range(50):
+                    if i < bar_length:
+                        bar += "█"
+                    elif i == threshold_pos:
+                        bar += "|"
+                    else:
+                        bar += " "
+
+                is_speech = energy > self.config['vad']['energy_threshold']
+                status = "SPEECH" if is_speech else "silence"
+                print(f"\r[{bar}] {energy:.4f} ({status})     ", end="", flush=True)
+
                 yield chunk
                 if time.time() - start_time > duration:
                     break
 
         async for vad_event in vad.process_stream(audio_stream()):
+            # Clear the energy display line and show the event
+            print("\r" + " " * 80 + "\r", end="")  # Clear line
+
             # Format the event nicely and fix None display
             event_type = vad_event['type']
-            start_ms = vad_event['start_ms']
-            end_ms = vad_event['end_ms']
-
-            # Calculate duration
-            duration_ms = end_ms - start_ms if end_ms is not None and start_ms is not None else 0
+            start_ms = vad_event['start_ms'] if vad_event['start_ms'] is not None else 0
+            end_ms = vad_event['end_ms'] if vad_event['end_ms'] is not None else 0
 
             if event_type == 'speech_start':
                 speech_start_events += 1
+                current_speech_start = start_ms  # Store the start time
                 print(f"  [{time.strftime('%H:%M:%S')}] SPEECH START at {start_ms}ms")
             elif event_type == 'speech_end':
                 speech_count += 1
-                print(f"  [{time.strftime('%H:%M:%S')}] SPEECH END: {start_ms}ms - {end_ms}ms (duration: {duration_ms}ms)")
+                # Use stored start time if available
+                if current_speech_start is not None:
+                    duration_ms = end_ms - current_speech_start
+                    print(f"  [{time.strftime('%H:%M:%S')}] SPEECH END: {current_speech_start}ms - {end_ms}ms (duration: {duration_ms}ms)")
+                    current_speech_start = None
+                else:
+                    # Fallback if we missed the start event
+                    print(f"  [{time.strftime('%H:%M:%S')}] SPEECH END: {start_ms}ms - {end_ms}ms")
 
         audio_source.stop_recording()
+        print()  # New line after energy display
         print(f"\nSummary:")
         print(f"  Speech segments detected: {speech_count}")
         print(f"  Speech start events: {speech_start_events}")
