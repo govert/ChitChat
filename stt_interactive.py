@@ -453,8 +453,13 @@ class STTInteractive:
         if speech_segments:
             print(f"\nProcessed {len(speech_segments)} speech segments:")
             for i, segment in enumerate(speech_segments, 1):
-                duration = (segment['end_ms'] - segment['start_ms']) / 1000
-                print(f"  {i}. \"{segment['transcription']}\" ({duration:.1f}s audio, {segment['processing_time']:.2f}s processing)")
+                # Handle None values gracefully
+                start_ms = segment.get('start_ms') or 0
+                end_ms = segment.get('end_ms') or 0
+                duration = (end_ms - start_ms) / 1000 if end_ms and start_ms is not None else 0
+                proc_time = segment.get('processing_time', 0)
+                transcription = segment.get('transcription', '')
+                print(f"  {i}. \"{transcription}\" ({duration:.1f}s audio, {proc_time:.2f}s processing)")
 
     async def check_stt_server(self):
         """Check STT server status."""
