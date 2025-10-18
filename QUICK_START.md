@@ -19,9 +19,9 @@ This records audio and saves to `recordings/` folder.
 ```
 This captures audio and transcribes it in one go.
 
-### 3. Use the Working Interactive Console (Recommended)
+### 3. Use the Interactive STT Console (Recommended)
 ```powershell
-.venv\Scripts\python.exe working_stt_console.py
+.venv\Scripts\python.exe stt_interactive.py
 ```
 Interactive menu with options:
 1. Test microphone levels (with real-time energy visualization & threshold adjustment)
@@ -33,12 +33,15 @@ Interactive menu with options:
 7. Show configuration
 8. Exit
 
-**New Features:**
+**Features:**
 - 📊 Real-time energy statistics (min/avg/max)
 - 🎚️ Interactive threshold adjustment after tests
-- ⏱️ Proper timestamp formatting (fixes "Nonems" issue)
+- ⏱️ Proper timestamp formatting (no "Nonems" issues)
 - 🔧 Environment-specific threshold suggestions
 - ✅ Auto-detect optimal threshold (2x average)
+- 💾 Sliding audio buffer (prevents memory growth)
+- ⏸️ Ctrl+C support (stop tests without exiting)
+- 🔄 Designed for voice chat agents
 
 ### 4. Run Automated Tests
 ```powershell
@@ -136,8 +139,8 @@ curl http://127.0.0.1:8081/stats
 
 ## Working Files
 
-- ✅ `test_audio_stt.py` - Main testing tool (WORKS)
-- ✅ `working_stt_console.py` - Interactive console (WORKS)
-- ✅ `simple_stt_console.py` - Simple wrapper (WORKS)
-- ❌ `stt_console.py` - Broken (old API, don't use)
-- ❌ `live_stt_console.py` - Broken (old API, don't use)
+- ✅ `test_audio_stt.py` - Main testing tool
+- ✅ `stt_interactive.py` - Interactive console (RECOMMENDED)
+- ✅ `simple_stt_console.py` - Simple wrapper
+- ❌ `stt_console.py` - Old version (deprecated)
+- ❌ `live_stt_console.py` - Old version (deprecated)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Working STT Console - Interactive real-time speech-to-text testing interface
-Fixed to work with async AudioSource API
+STT Interactive Console - Real-time speech-to-text testing and tuning
+Interactive interface for testing, tuning, and validating STT pipeline
 """
 
 import asyncio
@@ -10,15 +10,62 @@ import os
 import sys
 from pathlib import Path
 from typing import Optional
+from collections import deque
 import yaml
 import numpy as np
 import soundfile as sf
 
-from orchestrator.audio import AudioSource, AudioBuffer
+from orchestrator.audio import AudioSource
 from orchestrator.vad import StreamingVAD
 from orchestrator.stt_client import STTClient
 
-class WorkingSTTConsole:
+class SlidingAudioBuffer:
+    """Sliding window audio buffer for voice chat agents.
+
+    Keeps only recent audio to prevent unbounded memory growth.
+    Suitable for real-time conversational AI where we don't need
+    to keep the entire conversation history in memory.
+    """
+    def __init__(self, sample_rate: int = 16000, max_duration_s: float = 30.0):
+        self.sample_rate = sample_rate
+        self.max_duration_s = max_duration_s
+        self.max_bytes = int(sample_rate * 2 * max_duration_s)  # 2 bytes per sample
+        self.buffer = bytearray()
+        self.buffer_start_ms = 0  # Timestamp of buffer start
+
+    def add_chunk(self, chunk: bytes, timestamp_ms: int):
+        """Add chunk and maintain sliding window."""
+        self.buffer.extend(chunk)
+
+        # Trim old data if exceeds max
+        if len(self.buffer) > self.max_bytes:
+            bytes_to_remove = len(self.buffer) - self.max_bytes
+            del self.buffer[:bytes_to_remove]
+            # Update buffer start timestamp
+            ms_removed = (bytes_to_remove / (self.sample_rate * 2)) * 1000
+            self.buffer_start_ms += int(ms_removed)
+
+    def get_segment(self, start_ms: int, end_ms: int) -> bytes:
+        """Extract segment relative to buffer start."""
+        # Adjust timestamps relative to buffer start
+        rel_start_ms = max(0, start_ms - self.buffer_start_ms)
+        rel_end_ms = end_ms - self.buffer_start_ms
+
+        start_bytes = int(rel_start_ms * self.sample_rate * 2 / 1000)
+        end_bytes = int(rel_end_ms * self.sample_rate * 2 / 1000)
+
+        # Clamp to buffer bounds
+        start_bytes = max(0, min(start_bytes, len(self.buffer)))
+        end_bytes = max(0, min(end_bytes, len(self.buffer)))
+
+        return bytes(self.buffer[start_bytes:end_bytes])
+
+    def clear(self):
+        """Clear the buffer."""
+        self.buffer.clear()
+        self.buffer_start_ms = 0
+
+class STTInteractive:
     def __init__(self, config_file: str = "config.yaml"):
         # Load configuration
         with open(config_file, 'r') as f:
@@ -41,9 +88,9 @@ class WorkingSTTConsole:
     def display_header(self):
         """Display console header with current configuration."""
         print("=" * 80)
-        print("                    WORKING STT CONSOLE - REAL-TIME TESTING")
+        print("                    STT INTERACTIVE CONSOLE")
         print("=" * 80)
-        print(f"Audio: {self.config['audio_capture']['device_sample_rate']}Hz -> {self.config['audio_capture']['target_sample_rate']}Hz")
+        print(f"Audio: {self.config['audio_capture']['device_sample_rate']}Hz → {self.config['audio_capture']['target_sample_rate']}Hz")
         print(f"VAD Threshold: {self.config['vad']['energy_threshold']:.4f}")
         print(f"STT Server: {self.config['stt']['url']} ({self.config['stt']['model']})")
         print("-" * 80)
@@ -304,16 +351,23 @@ class WorkingSTTConsole:
             enable_logging=True
         )
 
-        audio_buffer = AudioBuffer(sample_rate=audio_config['target_sample_rate'])
+        # Use sliding buffer (keeps last 30 seconds) instead of unbounded buffer
+        audio_buffer = SlidingAudioBuffer(
+            sample_rate=audio_config['target_sample_rate'],
+            max_duration_s=30.0  # Keep only last 30 seconds
+        )
 
         start_time = time.time()
         speech_segments = []
+        current_timestamp_ms = 0
 
         try:
             async def audio_stream():
+                nonlocal current_timestamp_ms
                 chunk_count = 0
                 async for chunk in audio_source.stream():
-                    audio_buffer.add_chunk(chunk, time.time())
+                    current_timestamp_ms = chunk_count * audio_config['chunk_ms']
+                    audio_buffer.add_chunk(chunk, current_timestamp_ms)
                     yield chunk
                     chunk_count += 1
                     if duration and time.time() - start_time > duration:
@@ -476,7 +530,7 @@ class WorkingSTTConsole:
 
     async def run(self):
         """Run the interactive console."""
-        print("Initializing Working STT Console...")
+        print("Initializing STT Interactive Console...")
         await self.check_stt_server()
 
         while True:
@@ -535,7 +589,7 @@ class WorkingSTTConsole:
                 input("\nPress Enter to continue...")
 
 async def main():
-    console = WorkingSTTConsole()
+    console = STTInteractive()
     await console.run()
 
 if __name__ == "__main__":

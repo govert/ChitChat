@@ -134,18 +134,20 @@ remote:
 
 ### Interactive STT Console (Recommended)
 
-The working STT console provides an interactive interface for testing and tuning:
+The interactive STT console provides a full-featured interface for testing and tuning:
 
 ```powershell
-python working_stt_console.py
+python stt_interactive.py
 ```
 
 **Features:**
 - 🎤 Test microphone with real-time energy visualization
 - 🎚️ Interactive VAD threshold adjustment
 - 📊 Energy statistics (min/avg/max) for optimal tuning
-- 🎙️ Voice activity detection testing
+- 🎙️ Voice activity detection testing with live energy display
 - 🗣️ Real-time continuous STT transcription
+- 💾 Sliding audio buffer (prevents memory growth for voice agents)
+- ⏸️ Ctrl+C support to stop tests without exiting
 - ✅ STT server health checks
 - 📝 Automatic transcription logging
 
@@ -202,13 +204,14 @@ vad:
 ```
 
 **Quick Tuning Workflow:**
-1. Run `python working_stt_console.py`
+1. Run `python stt_interactive.py`
 2. Select option 1 (Test microphone levels)
 3. Speak for 5 seconds
 4. Review energy statistics (min/avg/max)
 5. Use suggested optimal threshold (2x average)
 6. Test with option 2 (VAD detection)
 7. Adjust if needed
+8. Start continuous STT (option 3) for real-time testing
 
 **Other VAD Parameters:**
 ```yaml
