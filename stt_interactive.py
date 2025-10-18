@@ -398,31 +398,39 @@ class STTInteractive:
                         audio_array = np.frombuffer(segment_data, dtype=np.int16)
                         sf.write(str(segment_path), audio_array, audio_config['target_sample_rate'])
 
-                        # Transcribe the segment
-                        transcribe_start = time.time()
-                        transcription = await stt_client.transcribe_file(str(segment_path))
-                        processing_time = time.time() - transcribe_start
+                        # Transcribe the segment with error handling
+                        try:
+                            transcribe_start = time.time()
+                            transcription = await stt_client.transcribe_file(str(segment_path))
+                            processing_time = time.time() - transcribe_start
 
-                        # Update stats
-                        self.stats['total_transcriptions'] += 1
-                        self.stats['total_processing_time'] += processing_time
+                            # Update stats
+                            self.stats['total_transcriptions'] += 1
+                            self.stats['total_processing_time'] += processing_time
 
-                        if transcription and not transcription.startswith("Error"):
-                            self.stats['successful_transcriptions'] += 1
-                            print(f"[{timestamp_str}] \"{transcription}\" ({processing_time:.2f}s)")
-                        else:
-                            self.stats['empty_transcriptions'] += 1
-                            print(f"[{timestamp_str}] (no speech detected) ({processing_time:.2f}s)")
+                            if transcription and not transcription.startswith("Error"):
+                                self.stats['successful_transcriptions'] += 1
+                                print(f"[{timestamp_str}] \"{transcription}\" ({processing_time:.2f}s)")
+                            else:
+                                self.stats['empty_transcriptions'] += 1
+                                print(f"[{timestamp_str}] (no speech detected) ({processing_time:.2f}s)")
 
-                        speech_segments.append({
-                            'file': str(segment_path),
-                            'transcription': transcription,
-                            'start_ms': vad_event['start_ms'],
-                            'end_ms': vad_event['end_ms'],
-                            'processing_time': processing_time
-                        })
+                            speech_segments.append({
+                                'file': str(segment_path),
+                                'transcription': transcription,
+                                'start_ms': vad_event['start_ms'],
+                                'end_ms': vad_event['end_ms'],
+                                'processing_time': processing_time
+                            })
+                        except asyncio.CancelledError:
+                            # Ctrl+C during transcription
+                            print(f"\n[{timestamp_str}] Transcription cancelled")
+                            raise  # Re-raise to exit the loop
+                        except Exception as e:
+                            # Other transcription errors
+                            print(f"[{timestamp_str}] Transcription error: {e}")
 
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, asyncio.CancelledError):
             print("\n\n[Continuous STT stopped by user]")
         finally:
             audio_source.stop_recording()
