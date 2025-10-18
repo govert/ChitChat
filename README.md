@@ -146,8 +146,9 @@ python stt_interactive.py
 - 📊 Energy statistics (min/avg/max) for optimal tuning
 - 🎙️ Voice activity detection testing with live energy display
 - 🗣️ Real-time continuous STT transcription
-- 💾 Sliding audio buffer (prevents memory growth for voice agents)
-- ⏸️ Ctrl+C support to stop tests without exiting
+- 💾 Sliding audio buffer (prevents unbounded memory growth)
+- ⏸️ **Robust Ctrl+C support** - interrupt at any time, even during HTTP requests
+- 🛡️ Graceful error handling with asyncio.CancelledError support
 - ✅ STT server health checks
 - 📝 Automatic transcription logging
 

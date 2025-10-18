@@ -40,8 +40,9 @@ Interactive menu with options:
 - 🔧 Environment-specific threshold suggestions
 - ✅ Auto-detect optimal threshold (2x average)
 - 💾 Sliding audio buffer (prevents memory growth)
-- ⏸️ Ctrl+C support (stop tests without exiting)
+- ⏸️ **Robust Ctrl+C support** - works at any time, even during transcription
 - 🔄 Designed for voice chat agents
+- 🛡️ Graceful error handling (no crashes)
 
 ### 4. Run Automated Tests
 ```powershell
