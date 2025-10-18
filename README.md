@@ -132,7 +132,34 @@ remote:
 
 ## 🧪 Testing & Development
 
-### Available Test Modes
+### Interactive STT Console (Recommended)
+
+The working STT console provides an interactive interface for testing and tuning:
+
+```powershell
+python working_stt_console.py
+```
+
+**Features:**
+- 🎤 Test microphone with real-time energy visualization
+- 🎚️ Interactive VAD threshold adjustment
+- 📊 Energy statistics (min/avg/max) for optimal tuning
+- 🎙️ Voice activity detection testing
+- 🗣️ Real-time continuous STT transcription
+- ✅ STT server health checks
+- 📝 Automatic transcription logging
+
+**Menu Options:**
+1. Test microphone levels (with threshold adjustment)
+2. Test VAD detection (with threshold adjustment)
+3. Start continuous STT (unlimited)
+4. Start timed STT test (30 seconds)
+5. Adjust VAD threshold manually
+6. Check STT server status
+7. Show configuration
+8. Exit
+
+### Command-Line Test Modes
 
 ```powershell
 # Audio capture test
@@ -151,15 +178,40 @@ python test_audio_stt.py --test full --duration 15
 python test_audio_stt.py --show-config
 ```
 
-### Parameter Experimentation
+### VAD Threshold Tuning Guide
 
-Common adjustments for different environments:
+The interactive console (option 1) provides real-time energy statistics to help you find the optimal threshold for your environment:
 
+**Environment-Based Thresholds:**
 ```yaml
-# For quieter environments
+# Very quiet environment (home office, night)
 vad:
-  energy_threshold: 0.005      # Lower threshold
+  energy_threshold: 0.001 - 0.002
 
+# Quiet environment (normal home)
+vad:
+  energy_threshold: 0.002 - 0.004
+
+# Normal environment (office, daytime)
+vad:
+  energy_threshold: 0.004 - 0.010
+
+# Noisy environment (cafe, open office)
+vad:
+  energy_threshold: 0.010 - 0.020
+```
+
+**Quick Tuning Workflow:**
+1. Run `python working_stt_console.py`
+2. Select option 1 (Test microphone levels)
+3. Speak for 5 seconds
+4. Review energy statistics (min/avg/max)
+5. Use suggested optimal threshold (2x average)
+6. Test with option 2 (VAD detection)
+7. Adjust if needed
+
+**Other VAD Parameters:**
+```yaml
 # For longer pauses between words
 vad:
   min_silence_ms: 500          # Wait longer before ending speech
@@ -180,14 +232,22 @@ vad:
 - [x] Comprehensive testing suite
 - [x] Parameter experimentation tools
 
-### 🔄 Phase 2: Service Integration (IN PROGRESS)
-- [ ] STT server deployment (faster-whisper)
+### ✅ Phase 2: STT Integration (COMPLETED)
+- [x] STT server deployment (faster-whisper with CUDA)
+- [x] Real-time speech-to-text transcription
+- [x] Interactive testing console with threshold tuning
+- [x] Energy-based VAD with visual feedback
+- [x] Continuous STT mode with automatic logging
+- [x] Health monitoring and statistics
+- [x] End-to-end audio → STT testing
+
+### 🔄 Phase 3: LLM & TTS Integration (IN PROGRESS)
 - [ ] Local LLM integration (Ollama + Qwen2.5)
 - [ ] TTS server setup (Piper)
 - [ ] Full pipeline orchestration
-- [ ] End-to-end testing
+- [ ] End-to-end speech-to-speech testing
 
-### 📋 Phase 3: Production Features (PLANNED)
+### 📋 Phase 4: Production Features (PLANNED)
 - [ ] Streaming optimizations
 - [ ] Barge-in capability
 - [ ] Health monitoring & auto-restart

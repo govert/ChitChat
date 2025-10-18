@@ -1,0 +1,502 @@
+#!/usr/bin/env python3
+"""
+Working STT Console - Interactive real-time speech-to-text testing interface
+Fixed to work with async AudioSource API
+"""
+
+import asyncio
+import time
+import os
+import sys
+from pathlib import Path
+from typing import Optional
+import yaml
+import numpy as np
+import soundfile as sf
+
+from orchestrator.audio import AudioSource, AudioBuffer
+from orchestrator.vad import StreamingVAD
+from orchestrator.stt_client import STTClient
+
+class WorkingSTTConsole:
+    def __init__(self, config_file: str = "config.yaml"):
+        # Load configuration
+        with open(config_file, 'r') as f:
+            self.config = yaml.safe_load(f)
+
+        # Runtime state
+        self.stats = {
+            'sessions': 0,
+            'total_transcriptions': 0,
+            'total_processing_time': 0,
+            'successful_transcriptions': 0,
+            'empty_transcriptions': 0,
+            'start_time': None
+        }
+
+    def clear_screen(self):
+        """Clear console screen."""
+        os.system('cls' if os.name == 'nt' else 'clear')
+
+    def display_header(self):
+        """Display console header with current configuration."""
+        print("=" * 80)
+        print("                    WORKING STT CONSOLE - REAL-TIME TESTING")
+        print("=" * 80)
+        print(f"Audio: {self.config['audio_capture']['device_sample_rate']}Hz -> {self.config['audio_capture']['target_sample_rate']}Hz")
+        print(f"VAD Threshold: {self.config['vad']['energy_threshold']:.4f}")
+        print(f"STT Server: {self.config['stt']['url']} ({self.config['stt']['model']})")
+        print("-" * 80)
+
+    def display_stats(self):
+        """Display current session statistics."""
+        if self.stats['start_time']:
+            elapsed = time.time() - self.stats['start_time']
+            rate = self.stats['total_transcriptions'] / (elapsed / 60) if elapsed > 0 else 0
+            avg_time = self.stats['total_processing_time'] / max(1, self.stats['total_transcriptions'])
+            success_rate = (self.stats['successful_transcriptions'] / max(1, self.stats['total_transcriptions'])) * 100
+
+            print(f"Runtime: {elapsed:.0f}s | Transcriptions: {self.stats['total_transcriptions']} | "
+                  f"Rate: {rate:.1f}/min | Avg: {avg_time:.2f}s | Success: {success_rate:.0f}%")
+        print("-" * 80)
+
+    async def test_microphone(self, duration: float = 5.0, allow_adjust: bool = True):
+        """Test microphone with visual feedback and threshold adjustment."""
+        print(f"\nTesting microphone for {duration}s...")
+        print(f"Current VAD Threshold: {self.config['vad']['energy_threshold']:.4f}")
+        print("Speak into microphone to see audio levels:")
+        print()
+
+        audio_config = self.config['audio_capture']
+        audio_source = AudioSource(**{k: v for k, v in audio_config.items()
+                                      if k not in ['format', 'record_timeout_s']})
+
+        max_energy = 0
+        min_energy = 1.0
+        avg_energy = 0
+        chunk_count = 0
+        start_time = time.time()
+
+        # Use EnergyVAD for energy calculation
+        from orchestrator.vad import EnergyVAD
+        vad = EnergyVAD(threshold=self.config['vad']['energy_threshold'])
+
+        async for chunk in audio_source.stream():
+            # Calculate energy
+            energy = vad.calculate_energy(chunk)
+            max_energy = max(max_energy, energy)
+            min_energy = min(min_energy, energy)
+            avg_energy += energy
+            chunk_count += 1
+
+            # Visual bar
+            bar_length = min(50, int(energy * 5000))
+            threshold_pos = int(self.config['vad']['energy_threshold'] * 5000)
+
+            bar = ""
+            for i in range(50):
+                if i < bar_length:
+                    bar += "█"
+                elif i == threshold_pos:
+                    bar += "|"
+                else:
+                    bar += " "
+
+            is_speech = energy > self.config['vad']['energy_threshold']
+            status = "SPEECH" if is_speech else "silence"
+            print(f"\r[{bar}] {energy:.4f} ({status})     ", end="", flush=True)
+
+            if time.time() - start_time >= duration:
+                break
+
+        audio_source.stop_recording()
+        print()  # New line after progress bar
+
+        avg_energy = avg_energy / chunk_count if chunk_count > 0 else 0
+
+        print(f"\nEnergy Statistics:")
+        print(f"  Min: {min_energy:.4f} | Avg: {avg_energy:.4f} | Max: {max_energy:.4f}")
+        print(f"  Current Threshold: {self.config['vad']['energy_threshold']:.4f}")
+
+        if max_energy > self.config['vad']['energy_threshold']:
+            print("[OK] Audio levels good for VAD detection")
+        else:
+            suggested = max_energy * 0.7
+            print(f"[WARNING] Max energy below threshold!")
+            print(f"          Suggested threshold: {suggested:.4f}")
+
+        # Suggest optimal threshold
+        if avg_energy > 0:
+            optimal = avg_energy * 2.0  # 2x average for good speech detection
+            print(f"  Optimal Threshold (2x avg): {optimal:.4f}")
+
+        # Offer to adjust threshold
+        if allow_adjust:
+            print()
+            adjust = input("Adjust VAD threshold? (y/n or enter new value): ").strip()
+            if adjust.lower() == 'y':
+                self._adjust_vad_threshold()
+            elif adjust and adjust.lower() != 'n':
+                try:
+                    new_threshold = float(adjust)
+                    if 0.0001 <= new_threshold <= 0.1:
+                        self.config['vad']['energy_threshold'] = new_threshold
+                        print(f"[OK] Threshold updated to: {new_threshold:.4f}")
+                    else:
+                        print("[WARNING] Threshold should be between 0.0001 and 0.1")
+                except ValueError:
+                    print("[WARNING] Invalid threshold value")
+
+    async def test_vad(self, duration: float = 10.0, allow_adjust: bool = True):
+        """Test VAD with speech detection feedback."""
+        print(f"\nTesting VAD for {duration}s...")
+        print(f"Current VAD Threshold: {self.config['vad']['energy_threshold']:.4f}")
+        print("Speak to test voice activity detection:")
+        print()
+
+        audio_config = self.config['audio_capture']
+        vad_config = self.config['vad']
+
+        audio_source = AudioSource(**{k: v for k, v in audio_config.items()
+                                      if k not in ['format', 'record_timeout_s']})
+
+        vad = StreamingVAD(
+            sample_rate=audio_config['target_sample_rate'],
+            chunk_ms=audio_config['chunk_ms'],
+            threshold=vad_config['energy_threshold'],
+            min_silence_ms=vad_config['min_silence_ms'],
+            min_speech_ms=vad_config['min_speech_ms'],
+            max_speech_ms=vad_config['max_speech_ms'],
+            pre_speech_ms=vad_config['pre_speech_ms'],
+            post_speech_ms=vad_config['post_speech_ms']
+        )
+
+        print("Listening for speech events... (speak to test VAD)")
+        print("VAD Events:")
+
+        start_time = time.time()
+        speech_count = 0
+        speech_start_events = 0
+
+        async def audio_stream():
+            async for chunk in audio_source.stream():
+                yield chunk
+                if time.time() - start_time > duration:
+                    break
+
+        async for vad_event in vad.process_stream(audio_stream()):
+            # Format the event nicely and fix None display
+            event_type = vad_event['type']
+            start_ms = vad_event['start_ms']
+            end_ms = vad_event['end_ms']
+
+            # Calculate duration
+            duration_ms = end_ms - start_ms if end_ms is not None and start_ms is not None else 0
+
+            if event_type == 'speech_start':
+                speech_start_events += 1
+                print(f"  [{time.strftime('%H:%M:%S')}] SPEECH START at {start_ms}ms")
+            elif event_type == 'speech_end':
+                speech_count += 1
+                print(f"  [{time.strftime('%H:%M:%S')}] SPEECH END: {start_ms}ms - {end_ms}ms (duration: {duration_ms}ms)")
+
+        audio_source.stop_recording()
+        print(f"\nSummary:")
+        print(f"  Speech segments detected: {speech_count}")
+        print(f"  Speech start events: {speech_start_events}")
+
+        # Offer to adjust threshold
+        if allow_adjust and speech_count == 0:
+            print("\n[WARNING] No speech segments detected!")
+            print("          Consider lowering the VAD threshold.")
+            adjust = input("\nAdjust VAD threshold? (y/n or enter new value): ").strip()
+            if adjust.lower() == 'y':
+                self._adjust_vad_threshold()
+            elif adjust and adjust.lower() != 'n':
+                try:
+                    new_threshold = float(adjust)
+                    if 0.0001 <= new_threshold <= 0.1:
+                        self.config['vad']['energy_threshold'] = new_threshold
+                        print(f"[OK] Threshold updated to: {new_threshold:.4f}")
+                    else:
+                        print("[WARNING] Threshold should be between 0.0001 and 0.1")
+                except ValueError:
+                    print("[WARNING] Invalid threshold value")
+
+    async def continuous_stt(self, duration: Optional[float] = None):
+        """Run continuous STT with real-time feedback."""
+        self.stats['start_time'] = time.time()
+        self.stats['sessions'] += 1
+
+        print("\nStarting Continuous STT Mode")
+        if duration:
+            print(f"Running for {duration} seconds... (Press Ctrl+C to stop early)")
+        else:
+            print("Speak into microphone... (Press Ctrl+C to stop)")
+        print("=" * 80)
+
+        audio_config = self.config['audio_capture']
+        vad_config = self.config['vad']
+        stt_config = self.config['stt']
+
+        # Initialize components
+        audio_source = AudioSource(**{k: v for k, v in audio_config.items()
+                                      if k not in ['format', 'record_timeout_s']})
+
+        vad = StreamingVAD(
+            sample_rate=audio_config['target_sample_rate'],
+            chunk_ms=audio_config['chunk_ms'],
+            threshold=vad_config['energy_threshold'],
+            min_silence_ms=vad_config['min_silence_ms'],
+            min_speech_ms=vad_config['min_speech_ms'],
+            max_speech_ms=vad_config['max_speech_ms'],
+            pre_speech_ms=vad_config['pre_speech_ms'],
+            post_speech_ms=vad_config['post_speech_ms']
+        )
+
+        stt_client = STTClient(
+            base_url=stt_config['url'],
+            enable_console=False,  # We'll handle console output
+            enable_logging=True
+        )
+
+        audio_buffer = AudioBuffer(sample_rate=audio_config['target_sample_rate'])
+
+        start_time = time.time()
+        speech_segments = []
+
+        try:
+            async def audio_stream():
+                chunk_count = 0
+                async for chunk in audio_source.stream():
+                    audio_buffer.add_chunk(chunk, time.time())
+                    yield chunk
+                    chunk_count += 1
+                    if duration and time.time() - start_time > duration:
+                        break
+
+            async for vad_event in vad.process_stream(audio_stream()):
+                timestamp_str = time.strftime('%H:%M:%S')
+
+                if vad_event['type'] == 'speech_start':
+                    print(f"[{timestamp_str}] Speech started...")
+
+                elif vad_event['type'] == 'speech_end':
+                    print(f"[{timestamp_str}] Speech ended, transcribing...")
+
+                    # Save the speech segment
+                    timestamp = int(time.time())
+                    segment_file = f"speech_{timestamp}.wav"
+                    segment_path = Path(audio_config['output_dir']) / segment_file
+
+                    # Extract and save audio segment - handle None values
+                    start_ms = vad_event['start_ms'] if vad_event['start_ms'] is not None else 0
+                    end_ms = vad_event['end_ms'] if vad_event['end_ms'] is not None else 0
+
+                    segment_data = audio_buffer.get_segment(start_ms, end_ms)
+
+                    if len(segment_data) > 0:
+                        # Convert bytes to numpy array and save
+                        audio_array = np.frombuffer(segment_data, dtype=np.int16)
+                        sf.write(str(segment_path), audio_array, audio_config['target_sample_rate'])
+
+                        # Transcribe the segment
+                        transcribe_start = time.time()
+                        transcription = await stt_client.transcribe_file(str(segment_path))
+                        processing_time = time.time() - transcribe_start
+
+                        # Update stats
+                        self.stats['total_transcriptions'] += 1
+                        self.stats['total_processing_time'] += processing_time
+
+                        if transcription and not transcription.startswith("Error"):
+                            self.stats['successful_transcriptions'] += 1
+                            print(f"[{timestamp_str}] \"{transcription}\" ({processing_time:.2f}s)")
+                        else:
+                            self.stats['empty_transcriptions'] += 1
+                            print(f"[{timestamp_str}] (no speech detected) ({processing_time:.2f}s)")
+
+                        speech_segments.append({
+                            'file': str(segment_path),
+                            'transcription': transcription,
+                            'start_ms': vad_event['start_ms'],
+                            'end_ms': vad_event['end_ms'],
+                            'processing_time': processing_time
+                        })
+
+        except KeyboardInterrupt:
+            print("\n\nStopping continuous STT...")
+        finally:
+            audio_source.stop_recording()
+
+        print("\n" + "=" * 80)
+        self._display_session_summary(speech_segments)
+
+    def _display_session_summary(self, speech_segments):
+        """Display session statistics summary."""
+        elapsed = time.time() - self.stats['start_time']
+        print("SESSION SUMMARY:")
+        print(f"Duration: {elapsed:.0f}s")
+        print(f"Total Transcriptions: {self.stats['total_transcriptions']}")
+        print(f"Successful: {self.stats['successful_transcriptions']}")
+        print(f"Empty: {self.stats['empty_transcriptions']}")
+        if self.stats['total_transcriptions'] > 0:
+            print(f"Average Processing Time: {self.stats['total_processing_time'] / self.stats['total_transcriptions']:.2f}s")
+            print(f"Success Rate: {(self.stats['successful_transcriptions'] / self.stats['total_transcriptions']) * 100:.1f}%")
+
+        if speech_segments:
+            print(f"\nProcessed {len(speech_segments)} speech segments:")
+            for i, segment in enumerate(speech_segments, 1):
+                duration = (segment['end_ms'] - segment['start_ms']) / 1000
+                print(f"  {i}. \"{segment['transcription']}\" ({duration:.1f}s audio, {segment['processing_time']:.2f}s processing)")
+
+    async def check_stt_server(self):
+        """Check STT server status."""
+        print("\nChecking STT server status...")
+        try:
+            import httpx
+            async with httpx.AsyncClient() as client:
+                response = await client.get(f"{self.config['stt']['url']}/health", timeout=5)
+                if response.status_code == 200:
+                    health = response.json()
+                    print(f"[OK] STT server is healthy")
+                    print(f"  Model: {health.get('model_size', 'unknown')}")
+                    print(f"  Device: {health.get('device', 'unknown')}")
+
+                    # Check stats if available
+                    stats_response = await client.get(f"{self.config['stt']['url']}/stats", timeout=5)
+                    if stats_response.status_code == 200:
+                        stats = stats_response.json()
+                        if 'gpu_stats' in stats:
+                            gpu = stats['gpu_stats']
+                            print(f"  GPU: {gpu.get('device_name', 'unknown')}")
+                            print(f"  Memory: {gpu.get('memory_allocated', 0):.1f}GB allocated")
+                else:
+                    print(f"[WARNING] STT server returned status {response.status_code}")
+        except Exception as e:
+            print(f"[ERROR] STT server check failed: {e}")
+            print("\nTo start the STT server, run:")
+            print("  .\\scripts\\start-stt-from-config.ps1")
+
+    def _adjust_vad_threshold(self):
+        """Interactive VAD threshold adjustment."""
+        print(f"\nCurrent VAD threshold: {self.config['vad']['energy_threshold']:.4f}")
+        print("Suggested values:")
+        print("  Very quiet environment: 0.001 - 0.002")
+        print("  Quiet environment:      0.002 - 0.004")
+        print("  Normal environment:     0.004 - 0.010")
+        print("  Noisy environment:      0.010 - 0.020")
+
+        try:
+            new_threshold = input("\nEnter new threshold (or press Enter to cancel): ").strip()
+            if new_threshold:
+                threshold = float(new_threshold)
+                if 0.0001 <= threshold <= 0.1:
+                    self.config['vad']['energy_threshold'] = threshold
+                    print(f"[OK] VAD threshold updated to: {threshold:.4f}")
+                else:
+                    print("[WARNING] Threshold should be between 0.0001 and 0.1")
+        except ValueError:
+            print("[WARNING] Invalid threshold value")
+
+    def show_config(self):
+        """Display current configuration."""
+        print("\nCURRENT CONFIGURATION:")
+        print("-" * 40)
+        print("Audio Capture:")
+        for key, value in self.config['audio_capture'].items():
+            print(f"  {key}: {value}")
+        print("\nVAD:")
+        for key, value in self.config['vad'].items():
+            print(f"  {key}: {value}")
+        print("\nSTT:")
+        for key, value in self.config['stt'].items():
+            print(f"  {key}: {value}")
+
+    def show_menu(self):
+        """Display main menu."""
+        self.clear_screen()
+        self.display_header()
+        self.display_stats()
+
+        print("OPTIONS:")
+        print("1. Test microphone levels (with threshold adjustment)")
+        print("2. Test VAD detection (with threshold adjustment)")
+        print("3. Start continuous STT (unlimited)")
+        print("4. Start timed STT test (30 seconds)")
+        print("5. Adjust VAD threshold manually")
+        print("6. Check STT server status")
+        print("7. Show configuration")
+        print("8. Exit")
+        print()
+
+    async def run(self):
+        """Run the interactive console."""
+        print("Initializing Working STT Console...")
+        await self.check_stt_server()
+
+        while True:
+            self.show_menu()
+
+            try:
+                choice = input("Select option (1-8): ").strip()
+
+                if choice == '1':
+                    duration = input("Test duration (default 5s): ").strip()
+                    duration = float(duration) if duration else 5.0
+                    await self.test_microphone(duration)
+                    input("\nPress Enter to continue...")
+
+                elif choice == '2':
+                    duration = input("Test duration (default 10s): ").strip()
+                    duration = float(duration) if duration else 10.0
+                    await self.test_vad(duration)
+                    input("\nPress Enter to continue...")
+
+                elif choice == '3':
+                    await self.continuous_stt()
+                    input("\nPress Enter to continue...")
+
+                elif choice == '4':
+                    await self.continuous_stt(duration=30)
+                    input("\nPress Enter to continue...")
+
+                elif choice == '5':
+                    self._adjust_vad_threshold()
+                    input("\nPress Enter to continue...")
+
+                elif choice == '6':
+                    await self.check_stt_server()
+                    input("\nPress Enter to continue...")
+
+                elif choice == '7':
+                    self.show_config()
+                    input("\nPress Enter to continue...")
+
+                elif choice == '8':
+                    print("Goodbye!")
+                    break
+
+                else:
+                    print("Invalid choice. Please select 1-8.")
+                    time.sleep(1)
+
+            except KeyboardInterrupt:
+                print("\nGoodbye!")
+                break
+            except Exception as e:
+                print(f"Error: {e}")
+                import traceback
+                traceback.print_exc()
+                input("\nPress Enter to continue...")
+
+async def main():
+    console = WorkingSTTConsole()
+    await console.run()
+
+if __name__ == "__main__":
+    # Ensure event loop policy is set for Windows
+    if sys.platform == 'win32':
+        asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+
+    asyncio.run(main())
