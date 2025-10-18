@@ -1,6 +1,7 @@
 """
 Streaming STT Client - Real-time speech-to-text without intermediate files
-Handles audio streams directly to faster-whisper server
+Handles audio streams directly to faster-whisper server with chunked processing
+for minimal latency.
 """
 
 import httpx
@@ -13,22 +14,63 @@ import wave
 from typing import AsyncIterator, Optional, Dict, Any
 from datetime import datetime
 from pathlib import Path
+from dataclasses import dataclass
+
+
+@dataclass
+class StreamingResult:
+    """Result from real-time streaming transcription."""
+    text: str
+    confidence: Optional[float]
+    is_partial: bool
+    latency_ms: float
+    chunk_duration_ms: float
+    timestamp: float
 
 class StreamingSTTClient:
     """Real-time STT client that processes audio streams without temp files."""
 
-    def __init__(self, base_url: str, timeout: int = 30, enable_console: bool = True,
-                 enable_logging: bool = True, log_dir: str = "stt_logs"):
+    def __init__(
+        self,
+        base_url: str,
+        timeout: int = 30,
+        enable_console: bool = True,
+        enable_logging: bool = True,
+        log_dir: str = "stt_logs",
+        # Chunked streaming parameters
+        chunk_duration_s: float = 1.0,
+        overlap_s: float = 0.3,
+        min_confidence: float = 0.0,
+        max_concurrent: int = 3,
+        sample_rate: int = 16000
+    ):
         self.base_url = base_url.rstrip('/')
         self.timeout = timeout
         self.enable_console = enable_console
         self.enable_logging = enable_logging
         self.log_dir = Path(log_dir)
 
+        # Chunked streaming parameters
+        self.chunk_duration_s = chunk_duration_s
+        self.overlap_s = overlap_s
+        self.min_confidence = min_confidence
+        self.max_concurrent = max_concurrent
+        self.sample_rate = sample_rate
+
+        # Calculate chunk sizes in samples
+        self.chunk_samples = int(chunk_duration_s * sample_rate)
+        self.overlap_samples = int(overlap_s * sample_rate)
+        self.stride_samples = self.chunk_samples - self.overlap_samples
+
+        # Semaphore for controlling concurrent requests
+        self.semaphore = asyncio.Semaphore(max_concurrent)
+
         # Performance tracking
         self.transcription_count = 0
         self.total_processing_time = 0.0
         self.session_start = time.time()
+        self.total_chunks = 0
+        self.total_latency_ms = 0.0
 
         # Ensure log directory exists
         if self.enable_logging:
@@ -183,6 +225,102 @@ class StreamingSTTClient:
             'transcriptions_per_minute': rate_per_minute
         }
 
+    async def transcribe_chunk(
+        self,
+        audio_chunk_bytes: bytes,
+        chunk_id: int,
+        context: Optional[str] = None
+    ) -> Optional[StreamingResult]:
+        """
+        Transcribe a single audio chunk with minimal latency.
+
+        Args:
+            audio_chunk_bytes: Raw PCM audio bytes (int16)
+            chunk_id: Chunk identifier for tracking
+            context: Previous transcription text for continuity
+
+        Returns:
+            StreamingResult or None if transcription failed
+        """
+        async with self.semaphore:  # Limit concurrent requests
+            start_time = time.time()
+
+            try:
+                # Convert raw PCM bytes to WAV format
+                # Assume int16 PCM format
+                audio_array = np.frombuffer(audio_chunk_bytes, dtype=np.int16)
+                wav_bytes = self._create_wav_buffer(audio_array, self.sample_rate)
+
+                # Calculate chunk duration
+                chunk_duration_ms = (len(audio_array) / self.sample_rate) * 1000
+
+                # Send to STT server
+                async with httpx.AsyncClient(timeout=self.timeout) as client:
+                    files = {
+                        "audio": (f"chunk_{chunk_id}.wav", wav_bytes, "audio/wav")
+                    }
+
+                    # Add context if available (helps accuracy at chunk boundaries)
+                    data = {}
+                    if context:
+                        data["initial_prompt"] = context[-200:]  # Last 200 chars
+
+                    response = await client.post(
+                        f"{self.base_url}/transcribe",
+                        files=files,
+                        data=data if data else None
+                    )
+
+                    if response.status_code == 200:
+                        result = response.json()
+                        text = result.get('text', '').strip()
+                        confidence = result.get('language_probability')
+
+                        # Calculate latency
+                        latency_ms = (time.time() - start_time) * 1000
+
+                        # Update stats
+                        self.total_chunks += 1
+                        self.total_latency_ms += latency_ms
+
+                        # Filter by confidence if needed
+                        if confidence is not None and confidence < self.min_confidence:
+                            return None
+
+                        return StreamingResult(
+                            text=text,
+                            confidence=confidence,
+                            is_partial=True,
+                            latency_ms=latency_ms,
+                            chunk_duration_ms=chunk_duration_ms,
+                            timestamp=time.time()
+                        )
+                    else:
+                        return None
+
+            except asyncio.TimeoutError:
+                return None
+            except Exception as e:
+                if self.enable_console:
+                    self._print_console(f"Chunk {chunk_id} error: {e}", "ERROR")
+                return None
+
+    def get_streaming_stats(self) -> Dict[str, Any]:
+        """Get streaming-specific statistics."""
+        elapsed = time.time() - self.session_start
+        avg_latency = self.total_latency_ms / self.total_chunks if self.total_chunks > 0 else 0
+        rtf = (avg_latency / 1000) / self.chunk_duration_s if self.chunk_duration_s > 0 else 0
+
+        return {
+            "total_chunks": self.total_chunks,
+            "average_latency_ms": avg_latency,
+            "chunks_per_second": self.total_chunks / elapsed if elapsed > 0 else 0,
+            "session_duration_s": elapsed,
+            "real_time_factor": rtf,
+            "chunk_duration_s": self.chunk_duration_s,
+            "overlap_s": self.overlap_s
+        }
+
     def print_session_summary(self):
         """Print session statistics summary."""
         stats = self.get_session_stats()
@@ -192,3 +330,10 @@ class StreamingSTTClient:
         self._print_console(f"Transcriptions: {stats['transcription_count']}")
         self._print_console(f"Avg processing: {stats['average_processing_time']:.2f}s")
         self._print_console(f"Rate: {stats['transcriptions_per_minute']:.1f}/min")
+
+        # Add streaming stats if available
+        if self.total_chunks > 0:
+            stream_stats = self.get_streaming_stats()
+            self._print_console(f"Chunks processed: {stream_stats['total_chunks']}")
+            self._print_console(f"Avg chunk latency: {stream_stats['average_latency_ms']:.0f}ms")
+            self._print_console(f"Real-time factor: {stream_stats['real_time_factor']:.2f}x")

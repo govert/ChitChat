@@ -60,6 +60,30 @@ class SlidingAudioBuffer:
 
         return bytes(self.buffer[start_bytes:end_bytes])
 
+    def get_last_n_seconds(self, duration_s: float) -> bytes:
+        """
+        Get the last N seconds of audio from the buffer.
+
+        Args:
+            duration_s: Duration in seconds
+
+        Returns:
+            Raw PCM audio bytes (last N seconds, or all available if less)
+        """
+        bytes_requested = int(duration_s * self.sample_rate * 2)
+        bytes_available = len(self.buffer)
+
+        if bytes_available == 0:
+            return b''
+
+        if bytes_requested >= bytes_available:
+            # Return entire buffer
+            return bytes(self.buffer)
+        else:
+            # Return last N seconds
+            start_pos = bytes_available - bytes_requested
+            return bytes(self.buffer[start_pos:])
+
     def clear(self):
         """Clear the buffer."""
         self.buffer.clear()
