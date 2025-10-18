@@ -64,7 +64,7 @@ class WorkingSTTConsole:
         """Test microphone with visual feedback and threshold adjustment."""
         print(f"\nTesting microphone for {duration}s...")
         print(f"Current VAD Threshold: {self.config['vad']['energy_threshold']:.4f}")
-        print("Speak into microphone to see audio levels:")
+        print("Speak into microphone to see audio levels (Press Ctrl+C to stop early):")
         print()
 
         audio_config = self.config['audio_capture']
@@ -81,36 +81,40 @@ class WorkingSTTConsole:
         from orchestrator.vad import EnergyVAD
         vad = EnergyVAD(threshold=self.config['vad']['energy_threshold'])
 
-        async for chunk in audio_source.stream():
-            # Calculate energy
-            energy = vad.calculate_energy(chunk)
-            max_energy = max(max_energy, energy)
-            min_energy = min(min_energy, energy)
-            avg_energy += energy
-            chunk_count += 1
+        try:
+            async for chunk in audio_source.stream():
+                # Calculate energy
+                energy = vad.calculate_energy(chunk)
+                max_energy = max(max_energy, energy)
+                min_energy = min(min_energy, energy)
+                avg_energy += energy
+                chunk_count += 1
 
-            # Visual bar
-            bar_length = min(50, int(energy * 5000))
-            threshold_pos = int(self.config['vad']['energy_threshold'] * 5000)
+                # Visual bar
+                bar_length = min(50, int(energy * 5000))
+                threshold_pos = int(self.config['vad']['energy_threshold'] * 5000)
 
-            bar = ""
-            for i in range(50):
-                if i < bar_length:
-                    bar += "█"
-                elif i == threshold_pos:
-                    bar += "|"
-                else:
-                    bar += " "
+                bar = ""
+                for i in range(50):
+                    if i < bar_length:
+                        bar += "█"
+                    elif i == threshold_pos:
+                        bar += "|"
+                    else:
+                        bar += " "
 
-            is_speech = energy > self.config['vad']['energy_threshold']
-            status = "SPEECH" if is_speech else "silence"
-            print(f"\r[{bar}] {energy:.4f} ({status})     ", end="", flush=True)
+                is_speech = energy > self.config['vad']['energy_threshold']
+                status = "SPEECH" if is_speech else "silence"
+                print(f"\r[{bar}] {energy:.4f} ({status})     ", end="", flush=True)
 
-            if time.time() - start_time >= duration:
-                break
+                if time.time() - start_time >= duration:
+                    break
 
-        audio_source.stop_recording()
-        print()  # New line after progress bar
+        except KeyboardInterrupt:
+            print("\n\n[Test stopped by user]")
+        finally:
+            audio_source.stop_recording()
+            print()  # New line after progress bar
 
         avg_energy = avg_energy / chunk_count if chunk_count > 0 else 0
 
@@ -151,7 +155,7 @@ class WorkingSTTConsole:
         """Test VAD with speech detection feedback and real-time energy display."""
         print(f"\nTesting VAD for {duration}s...")
         print(f"Current VAD Threshold: {self.config['vad']['energy_threshold']:.4f}")
-        print("Speak to test voice activity detection:")
+        print("Speak to test voice activity detection (Press Ctrl+C to stop early):")
         print()
 
         audio_config = self.config['audio_capture']
@@ -184,58 +188,63 @@ class WorkingSTTConsole:
         speech_start_events = 0
         current_speech_start = None  # Track the current speech segment start
 
-        async def audio_stream():
-            async for chunk in audio_source.stream():
-                # Calculate and display energy in real-time
-                energy = energy_calc.calculate_energy(chunk)
+        try:
+            async def audio_stream():
+                async for chunk in audio_source.stream():
+                    # Calculate and display energy in real-time
+                    energy = energy_calc.calculate_energy(chunk)
 
-                # Visual bar
-                bar_length = min(50, int(energy * 5000))
-                threshold_pos = int(self.config['vad']['energy_threshold'] * 5000)
+                    # Visual bar
+                    bar_length = min(50, int(energy * 5000))
+                    threshold_pos = int(self.config['vad']['energy_threshold'] * 5000)
 
-                bar = ""
-                for i in range(50):
-                    if i < bar_length:
-                        bar += "█"
-                    elif i == threshold_pos:
-                        bar += "|"
+                    bar = ""
+                    for i in range(50):
+                        if i < bar_length:
+                            bar += "█"
+                        elif i == threshold_pos:
+                            bar += "|"
+                        else:
+                            bar += " "
+
+                    is_speech = energy > self.config['vad']['energy_threshold']
+                    status = "SPEECH" if is_speech else "silence"
+                    print(f"\r[{bar}] {energy:.4f} ({status})     ", end="", flush=True)
+
+                    yield chunk
+                    if time.time() - start_time > duration:
+                        break
+
+            async for vad_event in vad.process_stream(audio_stream()):
+                # Clear the energy display line and show the event
+                print("\r" + " " * 80 + "\r", end="")  # Clear line
+
+                # Format the event nicely and fix None display
+                event_type = vad_event['type']
+                start_ms = vad_event['start_ms'] if vad_event['start_ms'] is not None else 0
+                end_ms = vad_event['end_ms'] if vad_event['end_ms'] is not None else 0
+
+                if event_type == 'speech_start':
+                    speech_start_events += 1
+                    current_speech_start = start_ms  # Store the start time
+                    print(f"  [{time.strftime('%H:%M:%S')}] SPEECH START at {start_ms}ms")
+                elif event_type == 'speech_end':
+                    speech_count += 1
+                    # Use stored start time if available
+                    if current_speech_start is not None:
+                        duration_ms = end_ms - current_speech_start
+                        print(f"  [{time.strftime('%H:%M:%S')}] SPEECH END: {current_speech_start}ms - {end_ms}ms (duration: {duration_ms}ms)")
+                        current_speech_start = None
                     else:
-                        bar += " "
+                        # Fallback if we missed the start event
+                        print(f"  [{time.strftime('%H:%M:%S')}] SPEECH END: {start_ms}ms - {end_ms}ms")
 
-                is_speech = energy > self.config['vad']['energy_threshold']
-                status = "SPEECH" if is_speech else "silence"
-                print(f"\r[{bar}] {energy:.4f} ({status})     ", end="", flush=True)
+        except KeyboardInterrupt:
+            print("\n\n[Test stopped by user]")
+        finally:
+            audio_source.stop_recording()
+            print()  # New line after energy display
 
-                yield chunk
-                if time.time() - start_time > duration:
-                    break
-
-        async for vad_event in vad.process_stream(audio_stream()):
-            # Clear the energy display line and show the event
-            print("\r" + " " * 80 + "\r", end="")  # Clear line
-
-            # Format the event nicely and fix None display
-            event_type = vad_event['type']
-            start_ms = vad_event['start_ms'] if vad_event['start_ms'] is not None else 0
-            end_ms = vad_event['end_ms'] if vad_event['end_ms'] is not None else 0
-
-            if event_type == 'speech_start':
-                speech_start_events += 1
-                current_speech_start = start_ms  # Store the start time
-                print(f"  [{time.strftime('%H:%M:%S')}] SPEECH START at {start_ms}ms")
-            elif event_type == 'speech_end':
-                speech_count += 1
-                # Use stored start time if available
-                if current_speech_start is not None:
-                    duration_ms = end_ms - current_speech_start
-                    print(f"  [{time.strftime('%H:%M:%S')}] SPEECH END: {current_speech_start}ms - {end_ms}ms (duration: {duration_ms}ms)")
-                    current_speech_start = None
-                else:
-                    # Fallback if we missed the start event
-                    print(f"  [{time.strftime('%H:%M:%S')}] SPEECH END: {start_ms}ms - {end_ms}ms")
-
-        audio_source.stop_recording()
-        print()  # New line after energy display
         print(f"\nSummary:")
         print(f"  Speech segments detected: {speech_count}")
         print(f"  Speech start events: {speech_start_events}")
@@ -360,7 +369,7 @@ class WorkingSTTConsole:
                         })
 
         except KeyboardInterrupt:
-            print("\n\nStopping continuous STT...")
+            print("\n\n[Continuous STT stopped by user]")
         finally:
             audio_source.stop_recording()
 
