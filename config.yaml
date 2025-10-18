@@ -61,6 +61,20 @@ remote:
   base_url: "https://api.openai.com/v1"
   api_key_env: "OPENAI_API_KEY"
 
+streaming_stt:
+  # Real-time streaming STT configuration for minimal latency
+  chunk_duration_s: 1.0               # Duration of each chunk to transcribe
+  overlap_s: 0.3                      # Overlap between chunks for continuity
+  update_interval_s: 0.7              # How often to send chunks (stride)
+  min_confidence: 0.0                 # Minimum confidence to display (0.0-1.0)
+  max_concurrent: 2                   # Max concurrent transcription requests
+  # Latency calculation: chunk_duration + processing_time
+  # Target: <800ms first-word latency with tiny model on CUDA
+  # Tuning notes:
+  #   - Smaller chunks = lower latency but less accuracy
+  #   - Larger overlap = better accuracy but more processing
+  #   - Lower update_interval = more frequent updates but more GPU load
+
 orchestrator:
   vad: "energy"                       # 'silero' or 'energy'
   barge_in: true

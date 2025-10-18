@@ -462,6 +462,167 @@ class STTInteractive:
         print("\n" + "=" * 80)
         self._display_session_summary(speech_segments)
 
+    async def test_realtime_streaming(self, duration: Optional[float] = None):
+        """
+        Real-time streaming STT with live display updates.
+
+        Transcribes audio in chunks as you speak, displaying results immediately
+        without waiting for speech_end events. Provides near-real-time feedback.
+        """
+        from orchestrator.streaming_stt_client import StreamingSTTClient
+
+        print("\n" + "=" * 80)
+        print("REAL-TIME STREAMING STT")
+        print("=" * 80)
+        print("Speak naturally - transcription will appear as you talk!")
+        print("Press Ctrl+C to stop")
+        print()
+
+        # Get streaming config (with defaults)
+        streaming_config = self.config.get('streaming_stt', {})
+        chunk_duration_s = streaming_config.get('chunk_duration_s', 1.0)
+        overlap_s = streaming_config.get('overlap_s', 0.3)
+        update_interval_s = streaming_config.get('update_interval_s', 0.7)
+
+        print(f"Chunk size: {chunk_duration_s}s | Overlap: {overlap_s}s | Updates every: {update_interval_s}s")
+        print("-" * 80)
+        print()
+
+        audio_config = self.config['audio_capture']
+        stt_config = self.config['stt']
+
+        # Create streaming STT client
+        streaming_client = StreamingSTTClient(
+            base_url=stt_config['url'],
+            chunk_duration_s=chunk_duration_s,
+            overlap_s=overlap_s,
+            sample_rate=audio_config['target_sample_rate'],
+            enable_console=False,  # We'll handle display ourselves
+            timeout=10,
+            max_concurrent=2  # Limit to 2 concurrent to avoid overwhelming GPU
+        )
+
+        # Create audio source and buffer
+        audio_source = AudioSource(**{k: v for k, v in audio_config.items()
+                                      if k not in ['format', 'record_timeout_s']})
+
+        audio_buffer = SlidingAudioBuffer(
+            sample_rate=audio_config['target_sample_rate'],
+            max_duration_s=chunk_duration_s + overlap_s + 5  # Keep a bit extra
+        )
+
+        start_time = time.time()
+        chunk_id = 0
+        last_text = ""
+        context = ""
+
+        try:
+            # Start audio capture task
+            async def audio_capture_task():
+                nonlocal chunk_id
+                chunk_count = 0
+                async for chunk in audio_source.stream():
+                    timestamp_ms = chunk_count * audio_config['chunk_ms']
+                    audio_buffer.add_chunk(chunk, timestamp_ms)
+                    chunk_count += 1
+                    if duration and time.time() - start_time > duration:
+                        break
+
+            # Start transcription task
+            async def transcription_task():
+                nonlocal chunk_id, last_text, context
+
+                # Wait for initial audio to accumulate
+                await asyncio.sleep(chunk_duration_s)
+
+                while duration is None or time.time() - start_time < duration:
+                    try:
+                        # Get the most recent chunk
+                        audio_chunk = audio_buffer.get_last_n_seconds(chunk_duration_s + overlap_s)
+
+                        if len(audio_chunk) < audio_config['target_sample_rate'] * 2 * 0.5:  # At least 0.5s
+                            await asyncio.sleep(0.1)
+                            continue
+
+                        # Transcribe chunk
+                        result = await streaming_client.transcribe_chunk(
+                            audio_chunk,
+                            chunk_id,
+                            context=context
+                        )
+
+                        if result and result.text:
+                            # Calculate elapsed time
+                            elapsed = time.time() - start_time
+
+                            # Color codes
+                            GRAY = "\033[90m"
+                            GREEN = "\033[92m"
+                            CYAN = "\033[96m"
+                            RESET = "\033[0m"
+
+                            # Display with live update (overwrite previous line)
+                            latency_color = GREEN if result.latency_ms < 800 else CYAN
+                            confidence_str = f"{result.confidence:.2f}" if result.confidence else "N/A"
+
+                            # Build display line
+                            display_line = f"{GRAY}[{elapsed:.0f}s]{RESET} {result.text} "
+                            display_line += f"{GRAY}({latency_color}{result.latency_ms:.0f}ms{RESET}"
+                            if result.confidence:
+                                display_line += f" conf:{confidence_str}"
+                            display_line += f"{GRAY}){RESET}"
+
+                            # Overwrite current line
+                            print(f"\r{display_line}", end="", flush=True)
+
+                            # Update context for next chunk
+                            context = result.text
+                            last_text = result.text
+
+                        chunk_id += 1
+
+                        # Wait before next update
+                        await asyncio.sleep(update_interval_s)
+
+                    except asyncio.CancelledError:
+                        break
+                    except Exception as e:
+                        print(f"\n[ERROR] Transcription error: {e}")
+                        await asyncio.sleep(0.5)
+
+            # Run both tasks concurrently
+            capture_task = asyncio.create_task(audio_capture_task())
+            transcribe_task = asyncio.create_task(transcription_task())
+
+            # Wait for both to complete or be cancelled
+            try:
+                await asyncio.gather(capture_task, transcribe_task)
+            except asyncio.CancelledError:
+                # User pressed Ctrl+C
+                pass
+
+        except KeyboardInterrupt:
+            print("\n\n[Stopped by user]")
+        finally:
+            audio_source.stop_recording()
+            print()  # New line after live updates
+
+        # Display final statistics
+        print("\n" + "=" * 80)
+        print("STREAMING SESSION SUMMARY")
+        print("=" * 80)
+        elapsed = time.time() - start_time
+        stats = streaming_client.get_streaming_stats()
+
+        print(f"Session Duration: {elapsed:.1f}s")
+        print(f"Chunks Processed: {stats['total_chunks']}")
+        print(f"Average Latency: {stats['average_latency_ms']:.0f}ms")
+        print(f"Real-time Factor: {stats['real_time_factor']:.2f}x")
+        print(f"Chunks/Second: {stats['chunks_per_second']:.1f}")
+
+        if last_text:
+            print(f"\nFinal Text: \"{last_text}\"")
+
     def _display_session_summary(self, speech_segments):
         """Display session statistics summary."""
         elapsed = time.time() - self.stats['start_time']
@@ -562,7 +723,8 @@ class STTInteractive:
         print("5. Adjust VAD threshold manually")
         print("6. Check STT server status")
         print("7. Show configuration")
-        print("8. Exit")
+        print("8. Real-time streaming STT (low latency)")
+        print("9. Exit")
         print()
 
     async def run(self):
@@ -574,7 +736,7 @@ class STTInteractive:
             self.show_menu()
 
             try:
-                choice = input("Select option (1-8): ").strip()
+                choice = input("Select option (1-9): ").strip()
 
                 if choice == '1':
                     duration = input("Test duration (default 5s): ").strip()
@@ -609,11 +771,16 @@ class STTInteractive:
                     input("\nPress Enter to continue...")
 
                 elif choice == '8':
+                    print("\nStarting real-time streaming mode...")
+                    await self.test_realtime_streaming()
+                    input("\nPress Enter to continue...")
+
+                elif choice == '9':
                     print("Goodbye!")
                     break
 
                 else:
-                    print("Invalid choice. Please select 1-8.")
+                    print("Invalid choice. Please select 1-9.")
                     time.sleep(1)
 
             except KeyboardInterrupt:
